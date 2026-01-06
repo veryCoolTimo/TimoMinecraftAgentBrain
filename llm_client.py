@@ -102,7 +102,7 @@ class LLMClient:
             logger.error(f"OpenRouter returned {response.status_code}: {response.text}")
             return None
 
-    def build_prompt(self, world_state: dict, user_command: str, history: list = None) -> str:
+    def build_prompt(self, world_state: dict, user_command: str, history: list = None, mode_addition: str = "") -> str:
         """Build prompt from world state and command"""
         parts = []
 
@@ -158,10 +158,28 @@ class LLMClient:
                 btype = b.get("block", "?").split(":")[-1]
                 parts.append(f"- {btype} на {b.get('x')}, {b.get('y')}, {b.get('z')}")
 
+        # Nearby chests (IMPORTANT for take_from_chest and put_in_chest actions)
+        chests = world_state.get("nearby_chests", [])
+        if chests:
+            parts.append("\n## Сундуки рядом (nearby_chests)")
+            for c in chests[:10]:
+                x, y, z = c.get('x'), c.get('y'), c.get('z')
+                ctype = c.get('type', 'chest').split(":")[-1]
+                contents = c.get('contents', [])
+                if contents:
+                    items_str = ", ".join([f"{i.get('item', '?')}x{i.get('count', 1)}" for i in contents[:5]])
+                    parts.append(f"- {ctype} на x={x}, y={y}, z={z}: [{items_str}]")
+                else:
+                    parts.append(f"- {ctype} на x={x}, y={y}, z={z}: [пустой]")
+
         # Current goal
         goal = agent.get("goal")
         if goal:
             parts.append(f"\n## Текущая цель\n{goal}")
+
+        # Mode-specific additions
+        if mode_addition:
+            parts.append(mode_addition)
 
         # Recent history
         if history and len(history) > 0:

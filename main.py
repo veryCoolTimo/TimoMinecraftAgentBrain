@@ -12,7 +12,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from models import (
     DecideRequest, DecideResponse,
-    HealthResponse, StatusResponse, Action
+    HealthResponse, StatusResponse, Action,
+    FeedbackRequest, ActionStatus,
+    BehaviorMode, SetModeRequest, MODE_DESCRIPTIONS,
+    SaveLocationRequest
 )
 from llm_client import LLMClient
 from decision import DecisionEngine
@@ -126,6 +129,173 @@ async def direct_chat(message: str):
 
     response = await llm_client.generate(message)
     return {"response": response}
+
+
+@app.post("/feedback")
+async def action_feedback(request: FeedbackRequest):
+    """Receive feedback about action execution from the mod"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    try:
+        decision_engine.update_action_status(
+            request.action_index,
+            request.status,
+            request.fail_reason
+        )
+        logger.info(f"Feedback received: action {request.action_index} -> {request.status.value}")
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Feedback error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/memory")
+async def get_memory():
+    """Get recent memory entries for debugging"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    entries = []
+    for entry in decision_engine.memory[-10:]:
+        entries.append({
+            "timestamp": entry.timestamp,
+            "command": entry.command,
+            "thought": entry.thought,
+            "actions": [a.type for a in entry.actions],
+            "status": entry.status.value,
+            "player": entry.player
+        })
+    return {"memory": entries}
+
+
+@app.get("/mode")
+async def get_mode():
+    """Get current behavior mode"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    mode = decision_engine.get_current_mode()
+    return {
+        "mode": mode.value,
+        "description": MODE_DESCRIPTIONS.get(mode, "Unknown mode"),
+        "available_modes": [m.value for m in BehaviorMode]
+    }
+
+
+@app.post("/mode")
+async def set_mode(request: SetModeRequest):
+    """Set behavior mode"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    try:
+        decision_engine.set_mode(request.mode)
+        logger.info(f"Mode changed to: {request.mode.value}")
+        return {
+            "status": "ok",
+            "mode": request.mode.value,
+            "description": MODE_DESCRIPTIONS.get(request.mode, "Unknown mode")
+        }
+    except Exception as e:
+        logger.error(f"Mode change error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/locations")
+async def get_locations():
+    """Get all saved locations"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    locations = decision_engine.list_locations()
+    return {
+        "locations": [
+            {
+                "name": loc.name,
+                "x": loc.x,
+                "y": loc.y,
+                "z": loc.z,
+                "saved_by": loc.saved_by,
+                "description": loc.description
+            }
+            for loc in locations
+        ]
+    }
+
+
+@app.post("/locations")
+async def save_location(request: SaveLocationRequest):
+    """Save a named location"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    decision_engine.save_location(
+        request.name,
+        request.x,
+        request.y,
+        request.z,
+        description=request.description
+    )
+    return {"status": "ok", "name": request.name}
+
+
+@app.delete("/locations/{name}")
+async def delete_location(name: str):
+    """Delete a saved location"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    if decision_engine.delete_location(name):
+        return {"status": "ok", "deleted": name}
+    else:
+        raise HTTPException(status_code=404, detail=f"Location '{name}' not found")
+
+
+# === Goal Management Endpoints ===
+
+@app.get("/goals")
+async def get_goals():
+    """Get all goals and their status"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    return decision_engine.goal_manager.get_goals_summary()
+
+
+@app.get("/goals/status")
+async def get_goal_status():
+    """Get human-readable status of current goal"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    return {
+        "status": decision_engine.goal_manager.get_status_report()
+    }
+
+
+@app.post("/goals/pause")
+async def pause_goal():
+    """Pause the current goal"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    if decision_engine.goal_manager.pause_goal():
+        return {"status": "ok", "message": "Goal paused"}
+    else:
+        return {"status": "error", "message": "No active goal to pause"}
+
+
+@app.post("/goals/resume/{goal_id}")
+async def resume_goal(goal_id: str):
+    """Resume a paused goal"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    if decision_engine.goal_manager.resume_goal(goal_id):
+        return {"status": "ok", "message": f"Goal {goal_id} resumed"}
+    else:
+        raise HTTPException(status_code=404, detail=f"Goal {goal_id} not found in paused goals")
 
 
 if __name__ == "__main__":
