@@ -1,0 +1,21 @@
+server:
+  host: "127.0.0.1"
+  port: 8765
+
+llm:
+  provider: "openrouter"
+  model: "qwen/qwen-2.5-72b-instruct"
+  api_key: "${OPENROUTER_API_KEY}"  # Set via environment variable
+  temperature: 0.7
+  max_tokens: 800
+
+memory:
+  context_window: 15
+  max_history: 200
+
+limits:
+  max_actions_per_response: 5
+
+agent:
+  name: "TimoAgent"
+  personality: "friendly, curious, helpful, speaks Russian naturally"
