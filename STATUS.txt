@@ -1,0 +1,121 @@
+========================================
+TIMOAGENT BRAIN - STATUS
+========================================
+
+=== ГОТОВО ===
+
+[x] Базовая архитектура Brain/Body
+    - FastAPI сервер на порту 8765
+    - LLM клиент (OpenRouter, Qwen 2.5 72B)
+    - Pydantic модели для всех данных
+
+[x] Система памяти
+    - Хранение последних 100 действий
+    - История команд и ответов
+    - Контекст для LLM
+
+[x] Личность агента
+    - Хозяин (timofemo) = дружелюбный пёс
+    - Чужаки = грубый отказ
+    - Короткие ответы (3-10 слов)
+
+[x] Режимы поведения
+    - normal - обычный
+    - careful - осторожный
+    - builder - строитель
+    - explorer - исследователь
+
+[x] Сохранённые локации
+    - "запомни место как X" - сохраняет
+    - "где X?" - LLM отвечает координаты
+    - "иди на X" - LLM генерит move_to
+
+[x] Goal Hierarchy (Phase 1)
+    - Goal -> Task -> Subtask -> Actions
+    - GoalManager для управления
+    - Pause/Resume целей
+    - Статус целей ("что делаешь")
+
+[x] Resource Awareness (Phase 2)
+    - LLM видит инвентарь в контексте
+    - LLM видит сундуки рядом
+    - Проверка ресурсов перед действием
+    - "что у тебя есть?" - отвечает
+
+[x] Error Resilience (Phase 3)
+    - Stuck detection (100 тиков без движения)
+    - Action timeout (30 сек)
+    - Task timeout
+    - Retry logic (до 3 попыток)
+
+[x] Автономное поведение
+    - Враг рядом -> атака/предупреждение
+    - Ценный предмет -> подбор
+    - Хозяин далеко -> подход
+    - Ничего -> ожидание
+
+[x] Упрощение логики
+    - Убраны лишние хардкод-команды
+    - LLM решает где может
+    - Код только для state access
+
+
+[x] Crafting & Building (Phase 4)
+    - Действие craft для крафта
+    - Действие smelt для плавки
+    - Базовые рецепты в промпте
+    - LLM знает что из чего делать
+
+[x] Multi-step Tasks (Phase 5)
+    - Разбиение сложных задач на шаги
+    - "сделай кирку" → план + первый шаг
+    - Один шаг за раз
+
+
+=== В РАБОТЕ ===
+
+[ ] Коммит текущих изменений
+
+
+=== ПЛАН (TODO) ===
+
+[ ] Phase 6: Learning & Adaptation
+    - Запоминание успешных стратегий
+    - Адаптация к окружению
+    - Персонализация под хозяина
+
+[ ] Integration
+    - Тестирование с реальным модом
+    - Оптимизация latency
+    - Обработка edge cases
+
+
+=== ТЕСТЫ ===
+
+23/23 passed:
+- Health, Greeting (master/stranger)
+- Follow, Attack zombie/player
+- Chest interaction
+- Stop, Repeat
+- Memory, Mode, Location endpoints
+- Goal status, Pause/Resume
+- Resource awareness, Inventory query
+- Autonomous pickup, Autonomous danger
+- Crafting, Multi-step task
+
+
+=== ФАЙЛЫ ===
+
+main.py          - FastAPI сервер, эндпоинты
+decision.py      - DecisionEngine, логика решений
+llm_client.py    - LLM клиент, построение промпта
+goal_manager.py  - Управление целями
+models.py        - Pydantic модели
+prompts/system.txt - Системный промпт для LLM
+tests/test_brain.py - 23 теста
+config.yaml      - Конфигурация
+
+
+=== ПОСЛЕДНЕЕ ОБНОВЛЕНИЕ ===
+
+2026-01-07: Phase 4-5 (Crafting, Multi-step tasks)

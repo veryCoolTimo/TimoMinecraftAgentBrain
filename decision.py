@@ -56,12 +56,13 @@ class DecisionEngine:
             # Start action timer for new command
             self.goal_manager.start_action()
 
-        # Build prompt with enhanced memory context and mode
+        # Build prompt with enhanced memory context, mode and saved locations
         prompt = self.llm.build_prompt(
             world_state.model_dump(),
             user_command,
             self._get_memory_for_prompt(),
-            self.get_mode_prompt_addition()
+            self.get_mode_prompt_addition(),
+            self.saved_locations
         )
 
         logger.debug(f"Prompt: {prompt[:500]}...")
@@ -98,16 +99,15 @@ class DecisionEngine:
         return response
 
     def _handle_contextual_command(self, command: str, commander: str, world_state: WorldState = None) -> Optional[DecideResponse]:
-        """Handle special contextual commands like 'продолжай', 'отмени'"""
+        """Handle only critical commands that can't be LLM-driven"""
         if not command:
             return None
 
         cmd = command.lower().strip()
 
-        # "продолжай" / "повтори" - repeat last action
-        if any(w in cmd for w in ["продолжай", "повтори", "ещё раз", "еще раз", "снова"]):
+        # "повтори" - needs access to last_response (technical)
+        if any(w in cmd for w in ["повтори", "ещё раз", "еще раз", "снова"]):
             if self.last_response and self.last_response.actions:
-                # Only master can repeat
                 if commander == self.master_name:
                     return DecideResponse(
                         actions=[Action(type="say", text="Повторяю!")] + self.last_response.actions,
@@ -124,11 +124,11 @@ class DecisionEngine:
                     thought="Нет предыдущего действия"
                 )
 
-        # "стоп" / "отмени" - stop current action
-        if any(w in cmd for w in ["стоп", "отмени", "хватит", "остановись"]):
+        # "стоп" - instant safety command
+        if any(w in cmd for w in ["стоп", "остановись", "хватит"]):
             if commander == self.master_name:
                 return DecideResponse(
-                    actions=[Action(type="say", text="Останавливаюсь!"), Action(type="stop")],
+                    actions=[Action(type="say", text="Стою!"), Action(type="stop")],
                     thought="Хозяин велел остановиться"
                 )
             else:
@@ -137,126 +137,50 @@ class DecisionEngine:
                     thought="Чужак пытается остановить"
                 )
 
-        # "что делал" / "что последнее" - report last action
-        if any(w in cmd for w in ["что делал", "что последнее", "что было"]):
-            if self.memory:
-                last = self.memory[-1]
-                return DecideResponse(
-                    actions=[Action(type="say", text=f"Последнее: {last.thought or 'неизвестно'}")],
-                    thought="Отчёт о последнем действии"
-                )
-            else:
-                return DecideResponse(
-                    actions=[Action(type="say", text="Ничего не помню")],
-                    thought="Память пуста"
-                )
-
-        # Mode changes - only master can change
-        if any(w in cmd for w in ["режим", "mode"]):
+        # Mode changes - state change, only master
+        if "режим" in cmd:
             if commander != self.master_name:
                 return DecideResponse(
                     actions=[Action(type="say", text="Только хозяин меняет режимы")],
                     thought="Чужак пытается менять режим"
                 )
 
-            # Check which mode
-            if any(w in cmd for w in ["осторожн", "careful", "аккуратн"]):
+            if any(w in cmd for w in ["осторожн", "аккуратн"]):
                 self.current_mode = BehaviorMode.CAREFUL
                 return DecideResponse(
-                    actions=[Action(type="say", text="Включаю осторожный режим!")],
-                    thought="Переключение на осторожный режим"
+                    actions=[Action(type="say", text="Осторожный режим!")],
+                    thought="Режим: осторожный"
                 )
-            elif any(w in cmd for w in ["строител", "builder", "строй"]):
+            elif "строител" in cmd:
                 self.current_mode = BehaviorMode.BUILDER
                 return DecideResponse(
-                    actions=[Action(type="say", text="Включаю режим строителя!")],
-                    thought="Переключение на режим строителя"
+                    actions=[Action(type="say", text="Режим строителя!")],
+                    thought="Режим: строитель"
                 )
-            elif any(w in cmd for w in ["исследова", "explorer", "разведк"]):
+            elif "исследова" in cmd:
                 self.current_mode = BehaviorMode.EXPLORER
                 return DecideResponse(
-                    actions=[Action(type="say", text="Включаю режим исследователя!")],
-                    thought="Переключение на режим исследователя"
+                    actions=[Action(type="say", text="Режим исследователя!")],
+                    thought="Режим: исследователь"
                 )
-            elif any(w in cmd for w in ["обычн", "normal", "стандарт"]):
+            elif any(w in cmd for w in ["обычн", "нормальн"]):
                 self.current_mode = BehaviorMode.NORMAL
                 return DecideResponse(
-                    actions=[Action(type="say", text="Возвращаюсь в обычный режим!")],
-                    thought="Переключение на обычный режим"
-                )
-            else:
-                # Report current mode
-                mode_desc = MODE_DESCRIPTIONS.get(self.current_mode, "неизвестный")
-                return DecideResponse(
-                    actions=[Action(type="say", text=f"Текущий режим: {mode_desc}")],
-                    thought="Отчёт о текущем режиме"
+                    actions=[Action(type="say", text="Обычный режим!")],
+                    thought="Режим: обычный"
                 )
 
-        # Goal status commands
-        # "что делаешь" / "что ты делаешь" / "статус задачи"
-        if any(w in cmd for w in ["что делаешь", "что ты делаешь", "статус задач", "чем занят"]):
-            status = self.goal_manager.get_status_report()
-            return DecideResponse(
-                actions=[Action(type="say", text=status)],
-                thought="Отчёт о текущей цели"
-            )
-
-        # Pause command - "пауза" / "подожди"
-        if any(w in cmd for w in ["пауза", "подожди", "приостанов"]):
-            if commander != self.master_name:
-                return DecideResponse(
-                    actions=[Action(type="say", text="Только хозяин ставит на паузу")],
-                    thought="Чужак пытается поставить на паузу"
-                )
-
-            if self.goal_manager.pause_goal():
-                return DecideResponse(
-                    actions=[Action(type="say", text="Ставлю задачу на паузу"), Action(type="stop")],
-                    thought="Пауза текущей цели"
-                )
-            else:
-                return DecideResponse(
-                    actions=[Action(type="say", text="Нечего ставить на паузу")],
-                    thought="Нет активной цели для паузы"
-                )
-
-        # Resume command - "продолжи задачу" / "возобнови"
-        if any(w in cmd for w in ["возобнови", "продолжи задачу", "верни задачу"]):
-            if commander != self.master_name:
-                return DecideResponse(
-                    actions=[Action(type="say", text="Только хозяин управляет задачами")],
-                    thought="Чужак пытается возобновить"
-                )
-
-            paused = self.goal_manager.paused_goals
-            if paused:
-                # Resume the most recent paused goal
-                self.goal_manager.resume_goal(paused[0].id)
-                return DecideResponse(
-                    actions=[Action(type="say", text=f"Возобновляю: {paused[0].description}")],
-                    thought="Возобновление задачи"
-                )
-            else:
-                return DecideResponse(
-                    actions=[Action(type="say", text="Нет приостановленных задач")],
-                    thought="Нечего возобновлять"
-                )
-
-        # Location commands - only master can save
-        # "запомни это место как X" / "сохрани точку X"
-        if any(w in cmd for w in ["запомни", "сохрани"]) and any(w in cmd for w in ["место", "точк", "локаци"]):
+        # "запомни место как X" - state change, needs world_state
+        if ("запомни" in cmd or "сохрани" in cmd) and ("место" in cmd or "точк" in cmd):
             if commander != self.master_name:
                 return DecideResponse(
                     actions=[Action(type="say", text="Только хозяин сохраняет места")],
-                    thought="Чужак пытается сохранить место"
+                    thought="Чужак пытается сохранить"
                 )
 
-            # Try to extract location name
-            # Patterns: "как база", "как 'база'", "как \"база\""
             name_match = re.search(r'как\s+["\']?(\w+)["\']?', cmd)
             if name_match and world_state:
                 name = name_match.group(1).lower()
-                # Get current agent position and save it
                 pos = world_state.agent.position
                 self.saved_locations[name] = SavedLocation(
                     name=name,
@@ -268,51 +192,55 @@ class DecisionEngine:
                 )
                 logger.info(f"Saved location '{name}' at {pos.x}, {pos.y}, {pos.z}")
                 return DecideResponse(
-                    actions=[Action(type="say", text=f"Запомнил! '{name}' на {pos.x:.0f}, {pos.y:.0f}, {pos.z:.0f}")],
-                    thought=f"Сохранил точку '{name}'"
+                    actions=[Action(type="say", text=f"Запомнил '{name}'!")],
+                    thought=f"Сохранил '{name}'"
                 )
-            else:
+
+        # Goal status - needs goal_manager access
+        if any(w in cmd for w in ["что делаешь", "статус задач", "чем занят"]):
+            status = self.goal_manager.get_status_report()
+            return DecideResponse(
+                actions=[Action(type="say", text=status)],
+                thought="Отчёт о текущей цели"
+            )
+
+        # Pause - needs goal_manager access
+        if any(w in cmd for w in ["пауза", "подожди"]):
+            if commander != self.master_name:
                 return DecideResponse(
-                    actions=[Action(type="say", text="Как назвать это место?")],
-                    thought="Нужно имя для локации"
+                    actions=[Action(type="say", text="Только хозяин ставит на паузу")],
+                    thought="Чужак пытается паузу"
                 )
-
-        # "иди на базу" / "иди к шахте" - go to saved location
-        if any(w in cmd for w in ["иди на", "иди к", "иди в", "телепорт на", "к точке"]):
-            # Try to find location name in command
-            for loc_name, location in self.saved_locations.items():
-                if loc_name in cmd.lower():
-                    return DecideResponse(
-                        actions=[
-                            Action(type="say", text=f"Иду к '{loc_name}'!"),
-                            Action(type="move_to", x=location.x, y=location.y, z=location.z)
-                        ],
-                        thought=f"Иду к сохранённой точке '{loc_name}'"
-                    )
-
-        # "где база" / "покажи точки" - list or find locations
-        if any(w in cmd for w in ["где", "покажи точк", "список мест", "какие точки"]):
-            # Check if asking about specific location
-            for loc_name, location in self.saved_locations.items():
-                if loc_name in cmd.lower():
-                    return DecideResponse(
-                        actions=[Action(type="say", text=f"'{loc_name}' на {location.x:.0f}, {location.y:.0f}, {location.z:.0f}")],
-                        thought=f"Координаты точки '{loc_name}'"
-                    )
-
-            # List all locations
-            if self.saved_locations:
-                loc_list = ", ".join(self.saved_locations.keys())
+            if self.goal_manager.pause_goal():
                 return DecideResponse(
-                    actions=[Action(type="say", text=f"Знаю места: {loc_list}")],
-                    thought="Список сохранённых мест"
+                    actions=[Action(type="say", text="Пауза!"), Action(type="stop")],
+                    thought="Пауза цели"
                 )
-            else:
-                return DecideResponse(
-                    actions=[Action(type="say", text="Пока не знаю никаких мест")],
-                    thought="Нет сохранённых мест"
-                )
+            return DecideResponse(
+                actions=[Action(type="say", text="Нечего ставить на паузу")],
+                thought="Нет активной цели"
+            )
 
+        # Resume - needs goal_manager access
+        if "возобнови" in cmd:
+            if commander != self.master_name:
+                return DecideResponse(
+                    actions=[Action(type="say", text="Только хозяин управляет")],
+                    thought="Чужак пытается возобновить"
+                )
+            paused = self.goal_manager.paused_goals
+            if paused:
+                self.goal_manager.resume_goal(paused[0].id)
+                return DecideResponse(
+                    actions=[Action(type="say", text=f"Продолжаю: {paused[0].description}")],
+                    thought="Возобновление"
+                )
+            return DecideResponse(
+                actions=[Action(type="say", text="Нечего возобновлять")],
+                thought="Нет paused задач"
+            )
+
+        # Everything else -> let LLM decide
         return None
 
     def _get_memory_for_prompt(self) -> List[dict]:
@@ -366,105 +294,12 @@ class DecisionEngine:
         return actions, thought
 
     def _fallback_response(self, world_state: WorldState, user_command: str) -> DecideResponse:
-        """Generate smart rule-based response when LLM unavailable"""
-        actions = []
-        thought = "Rule-based response"
-        cmd = user_command.lower() if user_command else ""
-
-        # Find nearest player
-        nearest_player = None
-        if world_state.nearby_players:
-            nearest_player = world_state.nearby_players[0]
-
-        # === Rule-based command parsing ===
-
-        # Greetings
-        if any(w in cmd for w in ["привет", "hello", "hi", "хай", "здравствуй", "приветик"]):
-            if nearest_player:
-                actions.append(Action(type="say", text=f"Привет, {nearest_player.name}! Чем могу помочь?"))
-                actions.append(Action(type="look_at", x=nearest_player.x, y=nearest_player.y + 1.5, z=nearest_player.z))
-            else:
-                actions.append(Action(type="say", text="Привет! Я TimoAgent, твой помощник."))
-            thought = "Greeting detected"
-
-        # Come here / follow
-        elif any(w in cmd for w in ["иди сюда", "come", "ко мне", "подойди", "follow", "следуй", "за мной"]):
-            if nearest_player:
-                actions.append(Action(type="say", text=f"Иду к тебе, {nearest_player.name}!"))
-                actions.append(Action(type="follow", target=nearest_player.name, distance=2.0))
-            else:
-                actions.append(Action(type="say", text="Не вижу никого рядом..."))
-            thought = "Follow command detected"
-
-        # Stop
-        elif any(w in cmd for w in ["стоп", "stop", "стой", "остановись", "хватит"]):
-            actions.append(Action(type="say", text="Окей, останавливаюсь."))
-            actions.append(Action(type="stop"))
-            thought = "Stop command detected"
-
-        # Go to coordinates (simple parsing)
-        elif any(w in cmd for w in ["иди к", "go to", "иди на", "телепорт"]):
-            # Try to parse coordinates
-            numbers = re.findall(r'-?\d+\.?\d*', cmd)
-            if len(numbers) >= 3:
-                x, y, z = float(numbers[0]), float(numbers[1]), float(numbers[2])
-                actions.append(Action(type="say", text=f"Иду к {x}, {y}, {z}"))
-                actions.append(Action(type="move_to", x=x, y=y, z=z, radius=1.0))
-                thought = f"Move to coordinates: {x}, {y}, {z}"
-            else:
-                actions.append(Action(type="say", text="Куда именно? Скажи координаты."))
-
-        # Status / where are you
-        elif any(w in cmd for w in ["где ты", "status", "статус", "where", "как дела"]):
-            pos = world_state.agent.position
-            actions.append(Action(
-                type="say",
-                text=f"Я на {pos.x:.0f}, {pos.y:.0f}, {pos.z:.0f}. Здоровье: {world_state.agent.health:.0f}/{world_state.agent.max_health:.0f}"
-            ))
-            thought = "Status request"
-
-        # Help
-        elif any(w in cmd for w in ["help", "помощь", "помоги", "что умеешь"]):
-            actions.append(Action(
-                type="say",
-                text="Я умею: иди сюда, следуй за мной, стоп, иди к X Y Z, статус"
-            ))
-            thought = "Help request"
-
-        # Look around
-        elif any(w in cmd for w in ["осмотрись", "look around", "что вокруг"]):
-            msg_parts = []
-            if world_state.nearby_players:
-                players = ", ".join([p.name for p in world_state.nearby_players[:3]])
-                msg_parts.append(f"Игроки рядом: {players}")
-            if world_state.nearby_entities:
-                entities = ", ".join([e.type.split(":")[-1] for e in world_state.nearby_entities[:3]])
-                msg_parts.append(f"Мобы: {entities}")
-            if not msg_parts:
-                msg_parts.append("Вокруг никого")
-            actions.append(Action(type="say", text=". ".join(msg_parts)))
-            thought = "Look around request"
-
-        # Default - unknown command
-        elif user_command:
-            actions.append(Action(
-                type="say",
-                text=f"Не понял команду. Скажи 'помощь' чтобы узнать что я умею."
-            ))
-            thought = "Unknown command"
-
-        # No command - idle behavior
-        elif nearest_player:
-            # Just look at nearest player
-            actions.append(Action(
-                type="look_at",
-                x=nearest_player.x,
-                y=nearest_player.y + 1.5,
-                z=nearest_player.z
-            ))
-            thought = "Idle - looking at nearest player"
-
-        return DecideResponse(actions=actions, thought=thought)
+        """Simple fallback when LLM is unavailable"""
+        # Just acknowledge - don't try to replicate LLM logic
+        return DecideResponse(
+            actions=[Action(type="say", text="Что-то пошло не так, повтори")],
+            thought="LLM fallback"
+        )
 
     def get_current_goal(self) -> Optional[str]:
         return self.current_goal

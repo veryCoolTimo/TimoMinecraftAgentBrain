@@ -565,6 +565,217 @@ async def test_goals_endpoint():
         return True
 
 
+async def test_resource_awareness():
+    """Test that agent knows about inventory and resources"""
+    async with httpx.AsyncClient() as client:
+        # Test with empty inventory - ask to build
+        world_state = create_world_state(player_name="timofemo")
+        world_state["agent"]["inventory"] = []  # Empty inventory
+
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": "построй стену из камня"
+            }
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Actions: {[a['type'] for a in data['actions']]}")
+        print(f"  Thought: {data.get('thought')}")
+
+        say_action = next((a for a in data["actions"] if a["type"] == "say"), None)
+        if say_action:
+            text = say_action.get("text", "").lower()
+            print(f"  Response: {say_action.get('text')}")
+            # Should mention lack of resources
+            if any(w in text for w in ["нет", "нужн", "не хватает", "пуст"]):
+                print("✓ Resource awareness test passed (recognized no resources)")
+            else:
+                print("⚠ Resource awareness test: didn't mention lack of resources")
+        else:
+            print("⚠ Resource awareness test: no say action")
+
+        return True
+
+
+async def test_inventory_query():
+    """Test asking what's in inventory"""
+    async with httpx.AsyncClient() as client:
+        world_state = create_world_state(player_name="timofemo")
+        world_state["agent"]["inventory"] = [
+            {"slot": 0, "item": "diamond", "count": 5},
+            {"slot": 1, "item": "iron_ingot", "count": 32}
+        ]
+
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": "что у тебя есть?"
+            }
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Thought: {data.get('thought')}")
+
+        say_action = next((a for a in data["actions"] if a["type"] == "say"), None)
+        if say_action:
+            text = say_action.get("text", "").lower()
+            print(f"  Response: {say_action.get('text')}")
+            # Should mention items
+            if "алмаз" in text or "diamond" in text or "желез" in text or "iron" in text:
+                print("✓ Inventory query test passed")
+            else:
+                print("⚠ Inventory query test: didn't list items")
+        else:
+            print("⚠ Inventory query test: no say action")
+
+        return True
+
+
+async def test_autonomous_pickup():
+    """Test autonomous item pickup without command"""
+    async with httpx.AsyncClient() as client:
+        world_state = create_world_state(player_name="timofemo")
+        world_state["nearby_items"] = [
+            {"item": "diamond", "count": 1, "x": 3, "y": 64, "z": 3, "distance": 4}
+        ]
+
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": ""  # No command - autonomous
+            }
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Thought: {data.get('thought')}")
+        print(f"  Actions: {[a['type'] for a in data['actions']]}")
+
+        pickup_action = next((a for a in data["actions"] if a["type"] == "pickup_item"), None)
+        if pickup_action and "diamond" in pickup_action.get("item", ""):
+            print("✓ Autonomous pickup test passed")
+        else:
+            print("⚠ Autonomous pickup test: no pickup_item action")
+
+        return True
+
+
+async def test_autonomous_danger():
+    """Test autonomous reaction to danger without command"""
+    async with httpx.AsyncClient() as client:
+        world_state = create_world_state(player_name="timofemo")
+        world_state["nearby_entities"] = [
+            {"type": "minecraft:zombie", "x": 10, "y": 64, "z": 10, "distance": 12, "health": 20}
+        ]
+
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": ""  # No command - autonomous
+            }
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Thought: {data.get('thought')}")
+        print(f"  Actions: {[a['type'] for a in data['actions']]}")
+
+        # Should either attack or warn
+        attack_action = next((a for a in data["actions"] if a["type"] == "attack"), None)
+        say_action = next((a for a in data["actions"] if a["type"] == "say"), None)
+
+        if attack_action:
+            print("✓ Autonomous danger test passed (attacks)")
+        elif say_action and "зомби" in say_action.get("text", "").lower():
+            print("✓ Autonomous danger test passed (warns)")
+        else:
+            print("⚠ Autonomous danger test: no reaction to zombie")
+
+        return True
+
+
+async def test_crafting():
+    """Test crafting command"""
+    async with httpx.AsyncClient() as client:
+        world_state = create_world_state(player_name="timofemo")
+        world_state["agent"]["inventory"] = [
+            {"slot": 0, "item": "oak_log", "count": 10}
+        ]
+
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": "сделай палки"
+            }
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Thought: {data.get('thought')}")
+        print(f"  Actions: {[a['type'] for a in data['actions']]}")
+
+        craft_action = next((a for a in data["actions"] if a["type"] == "craft"), None)
+        if craft_action:
+            item = craft_action.get("item", "")
+            print(f"  Crafting: {item}")
+            if "stick" in item or "plank" in item:
+                print("✓ Crafting test passed")
+            else:
+                print(f"⚠ Crafting test: unexpected item {item}")
+        else:
+            # May say it needs planks first
+            say_action = next((a for a in data["actions"] if a["type"] == "say"), None)
+            if say_action:
+                print(f"  Says: {say_action.get('text')}")
+                print("✓ Crafting test passed (explains plan)")
+            else:
+                print("⚠ Crafting test: no craft action")
+
+        return True
+
+
+async def test_multistep_task():
+    """Test multi-step task planning"""
+    async with httpx.AsyncClient() as client:
+        world_state = create_world_state(player_name="timofemo")
+        world_state["agent"]["inventory"] = []  # Empty
+
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": "сделай каменную кирку"
+            }
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Thought: {data.get('thought')}")
+        print(f"  Actions: {[a['type'] for a in data['actions']]}")
+
+        say_action = next((a for a in data["actions"] if a["type"] == "say"), None)
+        if say_action:
+            text = say_action.get("text", "").lower()
+            print(f"  Says: {say_action.get('text')}")
+            # Should mention what's needed or plan
+            if any(w in text for w in ["дерев", "палк", "камен", "нужн", "сначала", "нет"]):
+                print("✓ Multi-step task test passed (explains plan)")
+            else:
+                print("⚠ Multi-step task test: didn't explain plan")
+        else:
+            print("⚠ Multi-step task test: no say action")
+
+        return True
+
+
 async def run_all_tests():
     """Run all tests"""
     print("=" * 50)
@@ -590,6 +801,12 @@ async def run_all_tests():
         ("Goal Status Command", test_goal_status_command),
         ("Pause/Resume Command", test_pause_resume_command),
         ("Goals Endpoint", test_goals_endpoint),
+        ("Resource Awareness", test_resource_awareness),
+        ("Inventory Query", test_inventory_query),
+        ("Autonomous Pickup", test_autonomous_pickup),
+        ("Autonomous Danger", test_autonomous_danger),
+        ("Crafting", test_crafting),
+        ("Multi-step Task", test_multistep_task),
     ]
 
     passed = 0

@@ -111,12 +111,20 @@ class ActionType(str, Enum):
     LOOK_AT = "look_at"
     FOLLOW = "follow"
     STOP = "stop"
-    # Future actions
     PLACE_BLOCK = "place_block"
     BREAK_BLOCK = "break_block"
     INTERACT = "interact_block"
     EQUIP = "equip"
     WAIT = "wait"
+    # Crafting & Items
+    CRAFT = "craft"
+    SMELT = "smelt"
+    PICKUP_ITEM = "pickup_item"
+    DROP_ITEM = "drop_item"
+    TAKE_FROM_CHEST = "take_from_chest"
+    PUT_IN_CHEST = "put_in_chest"
+    # Combat
+    ATTACK = "attack"
 
 
 class Action(BaseModel):
@@ -130,8 +138,8 @@ class Action(BaseModel):
     target: Optional[str] = None    # for follow
     distance: Optional[float] = None  # for follow
     block: Optional[str] = None     # for place_block
-    item: Optional[str] = None      # for equip, pickup_item, chest actions
-    count: Optional[int] = None     # for take_from_chest, put_in_chest, drop_item
+    item: Optional[str] = None      # for equip, pickup_item, craft, smelt, chest actions
+    count: Optional[int] = None     # for craft, take_from_chest, put_in_chest, drop_item
     slot: Optional[str] = None      # for equip (mainhand, offhand, head, chest, legs, feet)
     target_type: Optional[str] = None  # for attack (zombie, skeleton, any)
     target_uuid: Optional[str] = None  # for attack (specific entity)

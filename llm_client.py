@@ -102,7 +102,7 @@ class LLMClient:
             logger.error(f"OpenRouter returned {response.status_code}: {response.text}")
             return None
 
-    def build_prompt(self, world_state: dict, user_command: str, history: list = None, mode_addition: str = "") -> str:
+    def build_prompt(self, world_state: dict, user_command: str, history: list = None, mode_addition: str = "", saved_locations: dict = None) -> str:
         """Build prompt from world state and command"""
         parts = []
 
@@ -171,6 +171,12 @@ class LLMClient:
                     parts.append(f"- {ctype} на x={x}, y={y}, z={z}: [{items_str}]")
                 else:
                     parts.append(f"- {ctype} на x={x}, y={y}, z={z}: [пустой]")
+
+        # Saved locations
+        if saved_locations:
+            parts.append("\n## Сохранённые места")
+            for name, loc in saved_locations.items():
+                parts.append(f"- '{name}': x={loc.x:.0f}, y={loc.y:.0f}, z={loc.z:.0f}")
 
         # Current goal
         goal = agent.get("goal")
