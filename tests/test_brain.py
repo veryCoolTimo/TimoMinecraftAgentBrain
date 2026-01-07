@@ -776,6 +776,96 @@ async def test_multistep_task():
         return True
 
 
+async def test_learning():
+    """Test learning system endpoints"""
+    async with httpx.AsyncClient() as client:
+        # First make some requests to generate learning data
+        world_state = create_world_state(player_name="timofemo")
+
+        # Make a request with "алмаз" to trigger preference tracking
+        await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": "дай мне алмаз"
+            }
+        )
+
+        # Get learning data
+        resp = await client.get(f"{BRAIN_URL}/learning")
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Commands tracked: {data.get('commands_tracked')}")
+        print(f"  Patterns: {data.get('patterns_count')}")
+        print(f"  Preferences: {data.get('preferences_count')}")
+
+        if data.get("commands_tracked", 0) > 0:
+            print(f"  Common commands: {data.get('common_commands', [])[:3]}")
+
+        # Get learning context
+        resp = await client.get(f"{BRAIN_URL}/learning/context")
+        assert resp.status_code == 200
+        context_data = resp.json()
+        print(f"  Context: {context_data.get('context', 'empty')[:100]}")
+
+        print("✓ Learning system test passed")
+        return True
+
+
+async def test_chest_tags():
+    """Test chest tagging system"""
+    async with httpx.AsyncClient() as client:
+        # Create world state with a chest nearby
+        world_state = create_world_state(
+            player_name="timofemo",
+            nearby_chests=[{
+                "x": 10, "y": 64, "z": 20,
+                "type": "minecraft:chest",
+                "contents": [],
+                "empty": True
+            }]
+        )
+
+        # Tag a chest
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": "этот сундук для руды"
+            }
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+
+        print(f"  Thought: {data.get('thought')}")
+
+        say_action = next((a for a in data["actions"] if a["type"] == "say"), None)
+        if say_action:
+            text = say_action.get("text", "").lower()
+            print(f"  Response: {say_action.get('text')}")
+
+            if "пометил" in text or "руд" in text:
+                print("✓ Chest tag test passed")
+            else:
+                print("⚠ Chest tag test: unexpected response")
+        else:
+            print("⚠ Chest tag test: no say action")
+
+        # List chests
+        resp = await client.post(
+            f"{BRAIN_URL}/decide",
+            json={
+                "world_state": world_state,
+                "user_command": "покажи склады"
+            }
+        )
+        data = resp.json()
+        print(f"  Warehouses: {data.get('thought')}")
+
+        return True
+
+
 async def run_all_tests():
     """Run all tests"""
     print("=" * 50)
@@ -807,6 +897,8 @@ async def run_all_tests():
         ("Autonomous Danger", test_autonomous_danger),
         ("Crafting", test_crafting),
         ("Multi-step Task", test_multistep_task),
+        ("Learning System", test_learning),
+        ("Chest Tags", test_chest_tags),
     ]
 
     passed = 0

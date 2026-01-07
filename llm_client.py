@@ -102,7 +102,7 @@ class LLMClient:
             logger.error(f"OpenRouter returned {response.status_code}: {response.text}")
             return None
 
-    def build_prompt(self, world_state: dict, user_command: str, history: list = None, mode_addition: str = "", saved_locations: dict = None) -> str:
+    def build_prompt(self, world_state: dict, user_command: str, history: list = None, mode_addition: str = "", saved_locations: dict = None, learning_context: str = "") -> str:
         """Build prompt from world state and command"""
         parts = []
 
@@ -186,6 +186,10 @@ class LLMClient:
         # Mode-specific additions
         if mode_addition:
             parts.append(mode_addition)
+
+        # Learning context (what agent has learned)
+        if learning_context:
+            parts.append(f"\n## Из опыта\n{learning_context}")
 
         # Recent history
         if history and len(history) > 0:

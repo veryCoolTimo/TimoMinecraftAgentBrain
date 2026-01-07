@@ -277,6 +277,28 @@ class SaveLocationRequest(BaseModel):
     description: Optional[str] = None
 
 
+# === Chest Tags & Logistics ===
+
+class ChestTag(BaseModel):
+    """A tagged chest with purpose"""
+    x: int
+    y: int
+    z: int
+    tag: str  # "руда", "еда", "инструменты", etc.
+    auto_deposit: bool = False  # Auto-deposit matching items
+    items_filter: List[str] = []  # Items this chest accepts (empty = all)
+    priority: int = 0  # Higher = prefer this chest
+
+
+class LogisticsConfig(BaseModel):
+    """Logistics system configuration"""
+    auto_unload_enabled: bool = True
+    auto_unload_threshold: int = 27  # Slots filled before auto-unload
+    auto_eat_enabled: bool = True
+    auto_eat_threshold: int = 10  # Food level to trigger eating
+    return_to_base_on_full: bool = True
+
+
 # === Goal Hierarchy System ===
 
 class GoalStatus(str, Enum):

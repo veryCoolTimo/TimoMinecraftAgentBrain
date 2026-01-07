@@ -1,0 +1,20 @@
+{
+  "chests": {
+    "10,64,20": {
+      "x": 10,
+      "y": 64,
+      "z": 20,
+      "tag": "руд",
+      "auto_deposit": true,
+      "items_filter": [],
+      "priority": 0
+    }
+  },
+  "config": {
+    "auto_unload_enabled": true,
+    "auto_unload_threshold": 27,
+    "auto_eat_enabled": true,
+    "auto_eat_threshold": 10,
+    "return_to_base_on_full": true
+  }
+}

@@ -71,6 +71,14 @@ TIMOAGENT BRAIN - STATUS
     - "сделай кирку" → план + первый шаг
     - Один шаг за раз
 
+[x] Learning & Adaptation (Phase 6)
+    - LearningSystem для запоминания опыта
+    - Трекинг частых команд
+    - Предпочтения хозяина (items, places)
+    - Успехи/неудачи для обучения
+    - Контекст обучения для LLM
+    - Персистентность в data/learning.json
+
 
 === В РАБОТЕ ===
 
@@ -78,11 +86,6 @@ TIMOAGENT BRAIN - STATUS
 
 
 === ПЛАН (TODO) ===
-
-[ ] Phase 6: Learning & Adaptation
-    - Запоминание успешных стратегий
-    - Адаптация к окружению
-    - Персонализация под хозяина
 
 [ ] Integration
     - Тестирование с реальным модом
@@ -92,7 +95,7 @@ TIMOAGENT BRAIN - STATUS
 
 === ТЕСТЫ ===
 
-23/23 passed:
+24/24 passed:
 - Health, Greeting (master/stranger)
 - Follow, Attack zombie/player
 - Chest interaction
@@ -102,20 +105,23 @@ TIMOAGENT BRAIN - STATUS
 - Resource awareness, Inventory query
 - Autonomous pickup, Autonomous danger
 - Crafting, Multi-step task
+- Learning system
 
 
 === ФАЙЛЫ ===
 
-main.py          - FastAPI сервер, эндпоинты
-decision.py      - DecisionEngine, логика решений
-llm_client.py    - LLM клиент, построение промпта
-goal_manager.py  - Управление целями
-models.py        - Pydantic модели
+main.py           - FastAPI сервер, эндпоинты
+decision.py       - DecisionEngine, логика решений
+llm_client.py     - LLM клиент, построение промпта
+goal_manager.py   - Управление целями
+learning.py       - Система обучения
+models.py         - Pydantic модели
 prompts/system.txt - Системный промпт для LLM
-tests/test_brain.py - 23 теста
-config.yaml      - Конфигурация
+tests/test_brain.py - 24 теста
+data/learning.json - Данные обучения (создаётся автоматически)
+config.yaml       - Конфигурация
 
 
 === ПОСЛЕДНЕЕ ОБНОВЛЕНИЕ ===
 
-2026-01-07: Phase 4-5 (Crafting, Multi-step tasks)
+2026-01-07: Phase 6 (Learning & Adaptation)

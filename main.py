@@ -298,6 +298,40 @@ async def resume_goal(goal_id: str):
         raise HTTPException(status_code=404, detail=f"Goal {goal_id} not found in paused goals")
 
 
+# === Learning Endpoints ===
+
+@app.get("/learning")
+async def get_learning():
+    """Get learning data summary"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    learning = decision_engine.learning
+    return {
+        "patterns_count": len(learning.data.patterns),
+        "preferences_count": len(learning.data.preferences),
+        "commands_tracked": len(learning.data.command_history),
+        "common_commands": learning.get_common_commands(5),
+        "top_preferences": [
+            {"category": p.category, "name": p.name, "frequency": p.frequency}
+            for p in learning.get_top_preferences(limit=5)
+        ],
+        "recent_successes": learning.data.successful_actions[-5:],
+        "recent_failures": learning.data.failed_actions[-5:]
+    }
+
+
+@app.get("/learning/context")
+async def get_learning_context():
+    """Get learning context that would be sent to LLM"""
+    if not decision_engine:
+        raise HTTPException(status_code=503, detail="Decision engine not initialized")
+
+    return {
+        "context": decision_engine.learning.get_learning_context()
+    }
+
+
 if __name__ == "__main__":
     import uvicorn
 

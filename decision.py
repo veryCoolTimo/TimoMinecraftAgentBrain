@@ -5,6 +5,8 @@ import time
 from typing import List, Optional, Tuple
 from models import Action, WorldState, DecideResponse, MemoryEntry, ActionStatus, BehaviorMode, MODE_DESCRIPTIONS, MODE_PROMPT_ADDITIONS, SavedLocation, GoalStatus
 from goal_manager import GoalManager
+from learning import LearningSystem
+from logistics import LogisticsSystem
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,8 @@ class DecisionEngine:
         self.current_mode: BehaviorMode = BehaviorMode.NORMAL
         self.saved_locations: dict[str, SavedLocation] = {}  # name -> location
         self.goal_manager = GoalManager()  # Goal hierarchy and stuck detection
+        self.learning = LearningSystem()  # Learning from experience
+        self.logistics = LogisticsSystem()  # Chest tags and logistics
 
     async def decide(self, world_state: WorldState, user_command: str) -> DecideResponse:
         """Make a decision based on world state and command"""
@@ -45,6 +49,26 @@ class DecisionEngine:
             if self.goal_manager.check_task_timeout():
                 return self._handle_task_timeout(world_state)
 
+        # === Logistics: Auto-unload when inventory full ===
+        if not user_command and self.logistics.tagged_chests:
+            inventory = world_state.agent.inventory
+            slots_used = len(inventory)
+
+            if self.logistics.should_auto_unload(slots_used):
+                # Generate unload actions
+                unload_actions = self.logistics.generate_unload_actions(
+                    [{"item": i.item, "count": i.count} for i in inventory],
+                    {"x": world_state.agent.position.x,
+                     "y": world_state.agent.position.y,
+                     "z": world_state.agent.position.z}
+                )
+
+                if unload_actions:
+                    return DecideResponse(
+                        actions=[Action(type="say", text="Инвентарь полон, разгружаюсь!")] + unload_actions[:5],
+                        thought="Автовыгрузка"
+                    )
+
         # Check for contextual commands first (pass world_state for location saving)
         contextual_response = self._handle_contextual_command(user_command, commander, world_state)
         if contextual_response:
@@ -55,14 +79,21 @@ class DecisionEngine:
             self.current_goal = user_command
             # Start action timer for new command
             self.goal_manager.start_action()
+            # Record command for learning
+            self.learning.record_command(user_command, commander or "unknown")
 
-        # Build prompt with enhanced memory context, mode and saved locations
+        # Build prompt with enhanced memory context, mode, locations, learning, and logistics
+        learning_context = self.learning.get_learning_context()
+        logistics_context = self.logistics.get_logistics_context()
+        combined_context = "\n".join(filter(None, [learning_context, logistics_context]))
+
         prompt = self.llm.build_prompt(
             world_state.model_dump(),
             user_command,
             self._get_memory_for_prompt(),
             self.get_mode_prompt_addition(),
-            self.saved_locations
+            self.saved_locations,
+            combined_context
         )
 
         logger.debug(f"Prompt: {prompt[:500]}...")
@@ -240,6 +271,66 @@ class DecisionEngine:
                 thought="Нет paused задач"
             )
 
+        # Chest tagging - "этот сундук для руды" / "пометь сундук как склад"
+        if ("сундук" in cmd and ("для" in cmd or "пометь" in cmd or "это" in cmd)):
+            if commander != self.master_name:
+                return DecideResponse(
+                    actions=[Action(type="say", text="Только хозяин помечает сундуки")],
+                    thought="Чужак пытается пометить"
+                )
+
+            # Find nearest chest from world_state
+            if world_state and world_state.nearby_chests:
+                nearest = world_state.nearby_chests[0]
+
+                # Extract tag from command
+                tag = None
+                for word in ["руд", "еда", "еды", "инструмент", "дерев", "камн", "мусор", "слитк"]:
+                    if word in cmd:
+                        tag = word.rstrip("аыиь")  # Normalize
+                        break
+
+                if not tag:
+                    # Try to extract after "для" or "как"
+                    match = re.search(r'(?:для|как)\s+(\w+)', cmd)
+                    if match:
+                        tag = match.group(1)
+
+                if tag:
+                    self.logistics.tag_chest(nearest.x, nearest.y, nearest.z, tag, auto_deposit=True)
+                    return DecideResponse(
+                        actions=[Action(type="say", text=f"Пометил сундук как '{tag}'!")],
+                        thought=f"Сундук помечен: {tag}"
+                    )
+                else:
+                    return DecideResponse(
+                        actions=[Action(type="say", text="Как назвать этот сундук?")],
+                        thought="Нужен тег"
+                    )
+            else:
+                return DecideResponse(
+                    actions=[Action(type="say", text="Не вижу сундуков рядом")],
+                    thought="Нет сундуков"
+                )
+
+        # List chest tags - "покажи склады" / "какие сундуки"
+        if any(w in cmd for w in ["склад", "сундук"]) and any(w in cmd for w in ["покажи", "какие", "где", "список"]):
+            tags = self.logistics.list_tags()
+            if tags:
+                parts = []
+                for tag, chests in tags.items():
+                    coords = ", ".join([f"({c.x},{c.y},{c.z})" for c in chests])
+                    parts.append(f"{tag}: {coords}")
+                return DecideResponse(
+                    actions=[Action(type="say", text="; ".join(parts))],
+                    thought="Список складов"
+                )
+            else:
+                return DecideResponse(
+                    actions=[Action(type="say", text="Пока нет помеченных сундуков")],
+                    thought="Нет тегов"
+                )
+
         # Everything else -> let LLM decide
         return None
 
@@ -264,6 +355,15 @@ class DecisionEngine:
             if fail_reason:
                 last_entry.fail_reason = fail_reason
             logger.info(f"Action status updated: {status.value}, reason: {fail_reason}")
+
+            # Record for learning
+            command = last_entry.command or ""
+            action_type = last_entry.actions[0].type if last_entry.actions else "unknown"
+
+            if status == ActionStatus.SUCCESS:
+                self.learning.record_success(command, action_type)
+            elif status == ActionStatus.FAILED:
+                self.learning.record_failure(command, action_type, fail_reason or "")
 
     def _parse_response(self, response_text: str) -> Tuple[List[Action], Optional[str]]:
         """Parse LLM response into actions"""
